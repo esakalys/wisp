@@ -27,6 +27,22 @@ macro_rules! call {($($arg:tt)*)=>{{let _:()=msg_send![$($arg)*];}}}
 fn ws() -> Id {
     unsafe { obj![class!(NSWorkspace), sharedWorkspace] }
 }
+fn menu_icon() -> Id {
+    unsafe {
+        let bundle = obj![class!(NSBundle), mainBundle];
+        let path = obj![bundle,pathForResource:&*ns("WispTemplate"),ofType:&*ns("png")];
+        if path.is_null() {
+            return nil();
+        }
+        let image = obj![obj![class!(NSImage),alloc],initWithContentsOfFile:path];
+        if !image.is_null() {
+            call![image,setSize:NSSize::new(18.,18.)];
+            call![image,setTemplate:Bool::YES];
+            call![image, autorelease];
+        }
+        image
+    }
+}
 fn paste() -> Id {
     unsafe { obj![class!(NSPasteboard), generalPasteboard] }
 }
@@ -212,11 +228,22 @@ impl Native {
                 .collect();
             call![obj![class!(NSNotificationCenter),defaultCenter],addObserver:delegate,selector:sel!(lost:),name:&*ns("NSWindowDidResignKeyNotification"),object:panel];
             let mut button = nil();
+            if smoke && std::env::var_os("WISP_CHECK_ICON").is_some() {
+                let image = menu_icon();
+                assert!(!image.is_null());
+                let template: Bool = msg_send![image, isTemplate];
+                let size: NSSize = msg_send![image, size];
+                assert!(template.as_bool());
+                assert_eq!(size, NSSize::new(18., 18.));
+            }
             if !smoke {
                 let status =
                     obj![obj![class!(NSStatusBar),systemStatusBar],statusItemWithLength:-1f64];
                 let _ = obj![status, retain];
                 button = obj![status, button];
+                call![button,setImage:menu_icon()];
+                call![button,setImagePosition:2isize];
+                call![button,setAccessibilityLabel:&*ns("Wisp")];
                 call![button,setTarget:delegate];
                 call![button,setAction:sel!(settings:)];
                 InstallEventHandler(
@@ -330,7 +357,13 @@ impl Native {
                 }
             }
             if !self.button.is_null() {
-                call![self.button,setTitle:&*ns(if failed {"W !"} else {"W"})];
+                let fallback = if obj![self.button, image].is_null() {
+                    "W"
+                } else {
+                    ""
+                };
+                let warning = if failed { " !" } else { "" };
+                call![self.button,setTitle:&*ns(&format!("{fallback}{warning}"))];
             }
             let a = obj![class!(NSAppearance),appearanceNamed:&*ns(if p.appearance=="light"{"NSAppearanceNameAqua"}else{"NSAppearanceNameDarkAqua"})];
             call![self.panel,setAppearance:a]
