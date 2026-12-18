@@ -2,8 +2,6 @@ mod engine;
 mod files;
 mod mac;
 use engine::*;
-#[cfg(feature = "gpui-ui")]
-use gpui::{prelude::*, *};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -14,16 +12,8 @@ const COMMANDS: [&str; 4] = ["apps", "files", "calculator", "settings"];
 fn home() -> PathBuf {
     std::env::var_os("HOME").unwrap().into()
 }
-const VARIANT: &str = if cfg!(feature = "gpui-ui") {
-    "Rust"
-} else {
-    "AppKit"
-};
-const QUIT: &str = if cfg!(feature = "gpui-ui") {
-    "Quit Wisp Rust"
-} else {
-    "Quit Wisp"
-};
+const VARIANT: &str = "AppKit";
+const QUIT: &str = "Quit Wisp";
 fn dir() -> PathBuf {
     home().join(format!("Library/Application Support/Wisp {VARIANT}"))
 }
@@ -102,7 +92,6 @@ enum Event {
     Hide,
     Move(i32),
     Choose(bool),
-    #[cfg(not(feature = "gpui-ui"))]
     Click(usize),
     Files(u64, Vec<String>),
     Rates(Rates),
@@ -127,19 +116,9 @@ struct Wisp {
     files_pending: bool,
 }
 impl Wisp {
-    #[cfg(not(feature = "gpui-ui"))]
     fn visible(&self) -> (usize, &[Row]) {
         mac::appkit::page(&self.rows, self.pos, self.native.page_start(self.query_id))
     }
-    #[cfg(feature = "gpui-ui")]
-    fn visible(&self) -> (usize, &[Row]) {
-        let start = self
-            .pos
-            .saturating_sub(5)
-            .min(self.rows.len().saturating_sub(7));
-        (start, &self.rows[start..self.rows.len().min(start + 7)])
-    }
-    #[cfg(not(feature = "gpui-ui"))]
     fn suggestions(&self) -> Vec<Row> {
         let mut rows = Vec::new();
         if self.p.enabled("apps") {
@@ -190,7 +169,6 @@ impl Wisp {
                 self.files_pending = lookup && sent;
             }
         }
-        #[cfg(not(feature = "gpui-ui"))]
         if s.is_empty() {
             self.rows = self.suggestions();
             self.pos = self.pos.min(self.rows.len().saturating_sub(1));
@@ -199,7 +177,6 @@ impl Wisp {
         let mut pool = vec![];
         if mode == "settings" {
             for k in [
-                #[cfg(not(feature = "gpui-ui"))]
                 "Appearance",
                 "Adaptive ranking",
                 "Launch at login",
@@ -242,7 +219,6 @@ impl Wisp {
         if self.p.enabled("files") {
             self.rows.extend(self.files.iter().cloned());
         }
-        #[cfg(not(feature = "gpui-ui"))]
         if mode.is_empty() {
             // Keep the strongest match first. Headers never enter the keyboard selection.
             let first = self.rows.first().map(|r| r.kind).unwrap_or("");
@@ -288,14 +264,9 @@ impl Wisp {
         self.input.clear();
         self.files.clear();
         self.search(s.clone());
-        #[cfg(not(feature = "gpui-ui"))]
         self.native.motion_start(self);
         self.native.layout(self.visible().1);
-        self.native.show(
-            &s,
-            #[cfg(not(feature = "gpui-ui"))]
-            controls.then_some(self.p.look),
-        );
+        self.native.show(&s, controls.then_some(self.p.look));
         let _ = self.tx.try_send(Event::Gather);
     }
     fn detail(&self, r: &Row) -> &'static str {
@@ -325,7 +296,6 @@ impl Wisp {
     fn settings(&mut self, k: &str) {
         let config = dir().join("settings.json");
         match k {
-            #[cfg(not(feature = "gpui-ui"))]
             "Appearance" => {
                 self.present(String::new(), true);
                 return;
@@ -421,55 +391,15 @@ impl Wisp {
         }
         mac::open(&r.path)
     }
-    fn event(
-        &mut self,
-        e: Event,
-        #[cfg(feature = "gpui-ui")] window: &mut Window,
-        #[cfg(feature = "gpui-ui")] cx: &mut Context<Self>,
-    ) {
+    fn event(&mut self, e: Event) {
         match e {
             Event::Test(i) => {
                 if i > 0 {
-                    #[cfg(feature = "gpui-ui")]
-                    let expected = [0., 60., 100., 340., 60.][i as usize];
-                    #[cfg(feature = "gpui-ui")]
-                    eprintln!(
-                        "step {i} viewport {:?} bounds {:?}",
-                        window.viewport_size(),
-                        window.bounds()
-                    );
-                    #[cfg(feature = "visual-test")]
-                    if i == 2 || i == 3 {
-                        let frame = window.render_to_image().unwrap();
-                        if let Some(dir) = std::env::var_os("WISP_CAPTURE_DIR") {
-                            frame
-                                .save(PathBuf::from(dir).join(format!("results-{i}.png")))
-                                .unwrap();
-                        }
-                        let scale = window.scale_factor();
-                        let y = ((expected - 28.) * scale) as u32;
-                        let ink = frame
-                            .enumerate_pixels()
-                            .filter(|(x, py, p)| {
-                                *py >= y - (8. * scale) as u32
-                                    && *py <= y + (8. * scale) as u32
-                                    && *x > (50. * scale) as u32
-                                    && *x < (230. * scale) as u32
-                                    && p.0[3] > 160
-                            })
-                            .count();
-                        assert!(ink > 10, "missing text on last visible row");
-                    }
-                    #[cfg(not(feature = "gpui-ui"))]
                     self.native.check_frame(self, i);
-                    #[cfg(feature = "gpui-ui")]
-                    assert_eq!(window.viewport_size().height, px(expected));
                 }
                 match i {
                     0 => {
-                        if !cfg!(feature = "visual-test")
-                            && !std::env::args().any(|a| a == "--profile")
-                        {
+                        if !std::env::args().any(|a| a == "--profile") {
                             self.native.configure(&Settings::default());
                             assert!(self.native.has_hook());
                         }
@@ -486,18 +416,13 @@ impl Wisp {
                         self.native.test_edit("apps ")
                     }
                     3 => {
-                        assert_eq!(
-                            self.visible().1.len(),
-                            if cfg!(feature = "gpui-ui") { 7 } else { 9 }
-                        );
+                        assert_eq!(self.visible().1.len(), 9);
                         self.native.test_edit("")
                     }
-                    #[cfg(not(feature = "gpui-ui"))]
                     4 if !std::env::args().any(|a| a == "--profile") => {
                         assert!(self.rows.iter().all(|row| row.kind == "App"));
                         self.native.test_edit("Safari");
                     }
-                    #[cfg(not(feature = "gpui-ui"))]
                     5 => {
                         self.p.disabled.retain(|d| d != "files");
                         self.event(Event::Files(
@@ -513,7 +438,6 @@ impl Wisp {
                         self.event(mac::motion(38, 1 << 18).unwrap());
                         assert_eq!(self.pos, file);
                     }
-                    #[cfg(not(feature = "gpui-ui"))]
                     6 => {
                         self.event(mac::motion(40, 1 << 18).unwrap());
                         assert_eq!(self.rows[self.pos].kind, "App");
@@ -610,7 +534,6 @@ impl Wisp {
             Event::Move(d) => {
                 self.pos = (self.pos as i32 + d).rem_euclid(self.rows.len().max(1) as i32) as usize
             }
-            #[cfg(not(feature = "gpui-ui"))]
             Event::Click(i) => {
                 if self.files_pending || i >= self.rows.len() {
                     return;
@@ -622,39 +545,18 @@ impl Wisp {
         }
         // Keep the last complete page on screen until both sources are ready.
         // The text field is native and keeps accepting edits independently.
-        #[cfg(not(feature = "gpui-ui"))]
         if self.files_pending {
             return;
         }
-        #[cfg(not(feature = "gpui-ui"))]
         self.native.motion_start(self);
         self.native.layout(self.visible().1);
-        #[cfg(not(feature = "gpui-ui"))]
         self.native.paint(self);
-        #[cfg(feature = "gpui-ui")]
-        {
-            // AppKit resizes synchronously inside this window update. GPUI cannot
-            // re-enter the same window to deliver the resize callback.
-            if window.viewport_size() != window.bounds().size {
-                window.bounds_changed(cx);
-            }
-            cx.notify()
-        }
     }
-    fn new(
-        #[cfg(feature = "gpui-ui")] w: &mut Window,
-        #[cfg(feature = "gpui-ui")] cx: &mut Context<Self>,
-        smoke: bool,
-    ) -> Self {
+    fn new(smoke: bool) -> Self {
         let (tx, rx) = async_channel::unbounded();
         let profile = std::env::args().any(|a| a == "--profile");
         let test = profile || std::env::args().any(|s| s == "--ui-test");
-        let native = mac::Native::new(
-            #[cfg(feature = "gpui-ui")]
-            w,
-            tx.clone(),
-            smoke || test,
-        );
+        let native = mac::Native::new(tx.clone(), smoke || test);
         let mut app = Self {
             active: vec![mac::front()],
             native,
@@ -680,7 +582,6 @@ impl Wisp {
             query_id: 0,
             files_pending: false,
         };
-        #[cfg(not(feature = "gpui-ui"))]
         mac::running(|path, name| {
             if !app.apps.iter().any(|r| r.path == path) {
                 app.apps.push(Row::new(&name, "App", &path));
@@ -690,12 +591,10 @@ impl Wisp {
             }
         });
         if smoke {
-            #[cfg(not(feature = "gpui-ui"))]
             {
                 app.p.disabled.push("files".into());
                 app.search(String::new());
                 assert!(app.rows.iter().all(|row| row.kind == "App"));
-                #[cfg(not(feature = "gpui-ui"))]
                 app.native.motion_start(&app);
                 app.native.layout(app.visible().1);
                 app.native.paint(&app);
@@ -720,7 +619,6 @@ impl Wisp {
                 {
                     app.search(q.to_string());
                     mac::appkit::set_smoke_query(&app.native, q);
-                    #[cfg(not(feature = "gpui-ui"))]
                     app.native.motion_start(&app);
                     app.native.layout(app.visible().1);
                     app.native.paint(&app);
@@ -743,7 +641,6 @@ impl Wisp {
                 assert_eq!(modes, ["apps", "calculator", "files"]);
             }
             app.search("s".into());
-            #[cfg(not(feature = "gpui-ui"))]
             app.native.motion_start(&app);
             app.native.layout(app.visible().1);
             println!("{VARIANT} smoke {} {}", app.apps.len(), app.rows.len());
@@ -769,30 +666,13 @@ impl Wisp {
         if !test {
             app.configure_files();
         }
-        #[cfg(not(feature = "gpui-ui"))]
         mac::appkit::forward(rx);
-        #[cfg(feature = "gpui-ui")]
-        cx.spawn_in(w, async move |this, cx| {
-            while let Ok(e) = rx.recv().await {
-                if this
-                    .update_in(cx, |v, window, cx| v.event(e, window, cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
         if test {
             if profile {
                 eprintln!("WISP READY");
             }
             std::thread::spawn(move || {
-                for i in 0..if profile || cfg!(feature = "gpui-ui") {
-                    5
-                } else {
-                    8
-                } {
+                for i in 0..if profile { 5 } else { 8 } {
                     std::thread::sleep(Duration::from_millis(if profile && i == 0 {
                         1000
                     } else {
@@ -826,58 +706,6 @@ impl Wisp {
         app
     }
 }
-#[cfg(feature = "gpui-ui")]
-impl Render for Wisp {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let light = self.p.appearance == "light";
-        let (start, rows) = self.visible();
-        let mut root = div()
-            .size_full()
-            .rounded(px(19.))
-            .bg(rgba(
-                (if light { 0xffffff00 } else { 0 }) | (self.p.tint.clamp(0., 1.) * 255.) as u32,
-            ))
-            .text_color(rgb(if light { 0x171719 } else { 0xfafafa }))
-            .text_size(px(14.))
-            .pt(px(52.))
-            .px(px(8.));
-        for (i, r) in rows.iter().enumerate() {
-            let pos = start + i;
-            let selected = pos == self.pos;
-            let mut line = div()
-                .id(i)
-                .flex()
-                .items_center()
-                .h(px(40.))
-                .rounded(px(10.))
-                .px(px(12.))
-                .gap(px(11.))
-                .cursor_pointer()
-                .on_click(cx.listener(move |v, _, window, cx| {
-                    v.pos = pos;
-                    v.event(Event::Choose(false), window, cx)
-                }))
-                .child(div().w(px(22.)).flex_none().child(if r.path.is_empty() {
-                    if r.kind == "Copy" { "=" } else { "›" }
-                } else {
-                    ""
-                }))
-                .child(div().flex_1().truncate().child(r.name.replace('\n', " ")));
-            if selected {
-                line = line
-                    .bg(rgba(if light { 0x00000019 } else { 0xffffff19 }))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .opacity(0.75)
-                            .child(format!("{}  ↵", self.detail(r))),
-                    )
-            }
-            root = root.child(line)
-        }
-        root
-    }
-}
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--bench-files") {
         files::benchmark(&home());
@@ -888,25 +716,5 @@ fn main() {
         return;
     }
     let smoke = std::env::args().any(|a| a == "--smoke");
-    #[cfg(not(feature = "gpui-ui"))]
     mac::appkit::run(smoke);
-    #[cfg(feature = "gpui-ui")]
-    gpui_platform::application().run(move |cx| {
-        cx.set_activation_policy(ActivationPolicy::Accessory);
-        let bounds = Bounds::centered(None, size(px(500.), px(60.)), cx);
-        cx.open_window(
-            WindowOptions {
-                show: false,
-                focus: false,
-                kind: WindowKind::PopUp,
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_background: WindowBackgroundAppearance::Blurred,
-                titlebar: None,
-                is_resizable: false,
-                ..Default::default()
-            },
-            move |w, cx| cx.new(|cx| Wisp::new(w, cx, smoke)),
-        )
-        .unwrap();
-    });
 }

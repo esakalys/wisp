@@ -7,9 +7,6 @@ pub struct Settings {
     pub shortcuts: Map<String, String>,
     pub disabled: Vec<String>,
     pub adaptive: bool,
-    #[cfg(feature = "gpui-ui")]
-    pub tint: f64,
-    #[cfg(not(feature = "gpui-ui"))]
     pub look: crate::mac::appkit::look::Look,
     pub appearance: String,
     pub launch_at_login: bool,
@@ -17,18 +14,10 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            shortcut: if cfg!(feature = "gpui-ui") {
-                "ctrl+option+r"
-            } else {
-                "cmd+space"
-            }
-            .into(),
+            shortcut: "cmd+space".into(),
             shortcuts: crate::COMMANDS.map(|s| (s.into(), String::new())).into(),
             disabled: vec![],
             adaptive: true,
-            #[cfg(feature = "gpui-ui")]
-            tint: 0.18,
-            #[cfg(not(feature = "gpui-ui"))]
             look: Default::default(),
             appearance: "dark".into(),
             launch_at_login: false,

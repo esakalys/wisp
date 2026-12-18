@@ -165,10 +165,9 @@ pub fn front() -> String {
 extern "C" fn settings(_: &Obj, _: Sel, _: Id) {
     send(Event::Hot(COMMANDS.len()))
 }
-#[cfg(not(feature = "gpui-ui"))]
+
 pub mod appkit;
 pub struct Native {
-    #[cfg(not(feature = "gpui-ui"))]
     results: appkit::Results,
     panel: Id,
     field: Id,
@@ -177,27 +176,9 @@ pub struct Native {
     icons: Vec<Id>,
 }
 impl Native {
-    pub fn new(
-        #[cfg(feature = "gpui-ui")] w: &gpui::Window,
-        tx: async_channel::Sender<Event>,
-        smoke: bool,
-    ) -> Self {
+    pub fn new(tx: async_channel::Sender<Event>, smoke: bool) -> Self {
         unsafe {
-            #[cfg(not(feature = "gpui-ui"))]
             let (panel, content) = appkit::panel();
-            #[cfg(feature = "gpui-ui")]
-            let panel = {
-                use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-                let RawWindowHandle::AppKit(h) =
-                    HasWindowHandle::window_handle(w).unwrap().as_raw()
-                else {
-                    panic!()
-                };
-                let view = h.ns_view.as_ptr().cast::<Obj>();
-                obj![view, window]
-            };
-            #[cfg(feature = "gpui-ui")]
-            let content = obj![panel, contentView];
             let _ = EVENTS.set(tx);
             let mut cls = ClassBuilder::new(c"WispObserver", class!(NSObject)).unwrap();
             cls.add_method(
@@ -209,7 +190,6 @@ impl Native {
             cls.add_method(sel!(active:), active as extern "C" fn(_, _, _));
             let delegate = obj![cls.register(), new];
             call![obj![ws(),notificationCenter],addObserver:delegate,selector:sel!(active:),name:&*ns("NSWorkspaceDidActivateApplicationNotification"),object:nil::<Obj>()];
-            #[cfg(not(feature = "gpui-ui"))]
             let results = appkit::Results::new(content);
             let field = obj![class!(NSTextField), new];
             call![field,setBordered:Bool::NO];
@@ -221,14 +201,11 @@ impl Native {
             call![content,addSubview:field];
             call![content,setWantsLayer:Bool::YES];
             let layer = obj![content, layer];
-            call![layer,setCornerRadius:if cfg!(feature="gpui-ui"){19f64}else{24f64}];
+            call![layer,setCornerRadius:24f64];
             call![layer,setMasksToBounds:Bool::YES];
-            let icons = (0..if cfg!(feature = "gpui-ui") { 7 } else { 11 })
+            let icons = (0..11)
                 .map(|_| {
                     let icon = obj![class!(NSImageView), new];
-                    #[cfg(feature = "gpui-ui")]
-                    call![content,addSubview:icon];
-                    #[cfg(not(feature = "gpui-ui"))]
                     call![results.body,addSubview:icon];
                     icon
                 })
@@ -286,7 +263,6 @@ impl Native {
             Self {
                 panel,
                 field,
-                #[cfg(not(feature = "gpui-ui"))]
                 results,
                 hooks: vec![],
                 button,
@@ -354,12 +330,7 @@ impl Native {
                 }
             }
             if !self.button.is_null() {
-                let mark = if cfg!(feature = "gpui-ui") {
-                    "Wʳ"
-                } else {
-                    "W"
-                };
-                call![self.button,setTitle:&*ns(&format!("{mark}{}",if failed{" !"}else{""}))];
+                call![self.button,setTitle:&*ns(if failed {"W !"} else {"W"})];
             }
             let a = obj![class!(NSAppearance),appearanceNamed:&*ns(if p.appearance=="light"{"NSAppearanceNameAqua"}else{"NSAppearanceNameDarkAqua"})];
             call![self.panel,setAppearance:a]
@@ -372,7 +343,6 @@ impl Native {
         }
     }
     pub fn hide(&self) {
-        #[cfg(not(feature = "gpui-ui"))]
         self.dismiss_editor();
         unsafe { call![self.panel,orderOut:nil::<Obj>()] }
     }
@@ -384,7 +354,7 @@ impl Native {
     pub fn query(&self) -> String {
         unsafe { string(obj![self.field, stringValue]) }
     }
-    pub fn show(&self, s: &str, #[cfg(not(feature = "gpui-ui"))] look: Option<appkit::look::Look>) {
+    pub fn show(&self, s: &str, look: Option<appkit::look::Look>) {
         unsafe {
             call![self.field,setStringValue:&*ns(s)];
             let point: NSPoint = msg_send![class!(NSEvent), mouseLocation];
@@ -401,15 +371,10 @@ impl Native {
             });
             let f: NSRect = msg_send![screen, visibleFrame];
             let frame: NSRect = msg_send![self.panel, frame];
-            #[cfg(feature = "gpui-ui")]
-            let top = f.size.height * 0.68;
-            #[cfg(not(feature = "gpui-ui"))]
             let top = (appkit::MAX_HEIGHT + (f.size.height - appkit::MAX_HEIGHT) * 0.58)
                 .min(f.size.height);
-            #[cfg(not(feature = "gpui-ui"))]
             let top = top + appkit::look::PAD;
             let x = f.origin.x + (f.size.width - frame.size.width) / 2.;
-            #[cfg(not(feature = "gpui-ui"))]
             let x = if let Some(p) = look {
                 self.show_controls(p, f)
             } else {
@@ -420,35 +385,6 @@ impl Native {
             call![self.panel,makeKeyAndOrderFront:nil::<Obj>()];
             let _: Bool = msg_send![self.panel,makeFirstResponder:self.field];
             call![obj![self.field,currentEditor],setSelectedRange:NSRange::new(s.encode_utf16().count(),0)]
-        }
-    }
-    #[cfg(feature = "gpui-ui")]
-    pub fn layout(&self, rows: &[Row]) {
-        unsafe {
-            let mut f: NSRect = msg_send![self.panel, frame];
-            let height = 60. + 40. * rows.len() as f64;
-            if f.size.height != height {
-                f.origin.y += f.size.height - height;
-                f.size = NSSize::new(500., height);
-                call![self.panel,setFrame:f,display:Bool::YES]
-            }
-            let flipped: Bool = msg_send![obj![self.panel, contentView], isFlipped];
-            let rect = |x, y, w, h| {
-                NSRect::new(
-                    NSPoint::new(x, if flipped.as_bool() { y } else { height - y - h }),
-                    NSSize::new(w, h),
-                )
-            };
-            call![self.field,setFrame:rect(19.,15.,462.,30.)];
-            for (i, &icon) in self.icons.iter().enumerate() {
-                if let Some(row) = rows.get(i).filter(|r| !r.path.is_empty()) {
-                    call![icon,setFrame:rect(20.,61.+40.*i as f64,22.,22.)];
-                    call![icon,setImage:obj![ws(),iconForFile:&*ns(&row.path)]];
-                    call![icon,setHidden:Bool::NO]
-                } else {
-                    call![icon,setHidden:Bool::YES]
-                }
-            }
         }
     }
 }
