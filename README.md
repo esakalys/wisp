@@ -13,7 +13,13 @@ cd wisp
 open build/Wisp.app
 ```
 
-If Spotlight already uses ⌘ Space, click **W** in the menu bar, choose **Edit configuration**, and change `shortcut` to `ctrl+option+space`. Save, then choose **Reload configuration**.
+If Spotlight already uses ⌘ Space, click the Wisp icon in the menu bar, choose **Edit configuration**, and change `shortcut` to `ctrl+option+space`. Save, then choose **Reload configuration**.
+
+## Icons
+
+![Mist Fold, Ghost Flame, Slipstream and Glass Key with their menu bar marks](icons/preview.png)
+
+The default is Mist Fold. To change the app and menu bar icons, rebuild with `WISP_ICON=ghost-flame ./build.sh`, `WISP_ICON=slipstream ./build.sh`, or `WISP_ICON=glass-key ./build.sh`.
 
 ## Usage
 
