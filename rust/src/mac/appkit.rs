@@ -349,6 +349,31 @@ impl Native {
             call![self.results.body,setFrame:rect(0.,height-MAX_HEIGHT,WIDTH,MAX_HEIGHT-TOP-HEADER)];
         }
     }
+    pub fn hovered_row(&self, x: f64, y: f64) -> Option<usize> {
+        unsafe {
+            let body = self.results.body;
+            let point: NSPoint =
+                msg_send![body,convertPoint:NSPoint::new(x,y),fromView:nil::<Obj>()];
+            let contains = |r: NSRect| {
+                point.x >= r.origin.x
+                    && point.x < r.origin.x + r.size.width
+                    && point.y >= r.origin.y
+                    && point.y < r.origin.y + r.size.height
+            };
+            // Use the live clip and hit frames, including animated scroll offsets.
+            if !contains(msg_send![self.results.fade, frame]) {
+                return None;
+            }
+            self.results.lines.iter().find_map(|line| {
+                let hidden: Bool = msg_send![line.hit, isHidden];
+                if hidden.as_bool() || !contains(msg_send![line.hit, frame]) {
+                    return None;
+                }
+                let tag: isize = msg_send![line.hit, tag];
+                usize::try_from(tag).ok()
+            })
+        }
+    }
     fn clear_icon(&self, i: usize) {
         let mut keys = self.results.icon_keys.borrow_mut();
         if !keys[i].is_empty() {

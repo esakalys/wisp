@@ -256,7 +256,7 @@ impl Motion {
         }
     }
 }
-pub fn check_live(app: Wisp) -> Wisp {
+pub fn check_live(app: Wisp, events: &async_channel::Receiver<Event>) -> Wisp {
     STATE.with(|slot| {
         let screen: NSRect = unsafe { msg_send![obj![class!(NSScreen), mainScreen], visibleFrame] };
         let left = app.native.show_controls(app.p.look, screen);
@@ -300,12 +300,12 @@ pub fn check_live(app: Wisp) -> Wisp {
         assert_eq!(slot.borrow().as_ref().unwrap().p.look.blur, 37.);
         slot.borrow().as_ref().unwrap().native.check_glass();
         let mut app = slot.take().unwrap();
-        check_search_resize(&mut app);
+        check_search_resize(&mut app,events);
         app
     })
 }
 // Keep worker replies queued so the intermediate layout is observable.
-fn check_search_resize(app: &mut Wisp) {
+fn check_search_resize(app: &mut Wisp, events: &async_channel::Receiver<Event>) {
     let root = std::env::temp_dir().join(format!("wisp-resize-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     for i in 0..5 {
@@ -397,14 +397,14 @@ fn check_search_resize(app: &mut Wisp) {
         call![app.native.panel,setFrameTopLeftPoint:NSPoint::new(-9000.,-9000.)];
     }
     println!("Draft recall, selection and cancelled file query passed");
-    check_scroll(app);
+    check_scroll(app, events);
     app.hide();
     app.p.disabled.push("files".into());
     app.configure_files();
     fs::remove_dir_all(root).unwrap();
     println!("Pending file search, late replies and final resize passed");
 }
-fn check_scroll(app: &mut Wisp) {
+fn check_scroll(app: &mut Wisp, events: &async_channel::Receiver<Event>) {
     app.rows = vec![Row::new("One", "App", "/Applications/One.app")];
     app.rows
         .extend((0..14).map(|i| Row::new(&format!("File {i}"), "File", &format!("/tmp/{i}"))));
@@ -429,6 +429,26 @@ fn check_scroll(app: &mut Wisp) {
         n.step();
     };
     render(app, 8, false);
+    let hover = |app: &mut Wisp, slot: usize, dy: f64| unsafe {
+        let n = &app.native;
+        let hit: NSRect = msg_send![n.results.lines[slot].hit, frame];
+        let point: NSPoint = msg_send![n.results.body,convertPoint:NSPoint::new(100.,hit.origin.y+dy),toView:nil::<Obj>()];
+        let number: isize = msg_send![n.panel, windowNumber];
+        let mouse = obj![class!(NSEvent),mouseEventWithType:5usize,location:point,modifierFlags:0usize,timestamp:1f64,windowNumber:number,context:nil::<Obj>(),eventNumber:0isize,clickCount:0isize,pressure:0f32];
+        call![obj![class!(NSApplication),sharedApplication],sendEvent:mouse];
+        let e = std::iter::from_fn(|| events.try_recv().ok())
+            .find(|e| matches!(e, Event::Hover(..)))
+            .expect("panel missed mouse move");
+        app.event(e);
+    };
+    hover(app, 3, ROW / 2.);
+    assert_eq!(app.pos, 3);
+    hover(app, 1, ROW + HEADER / 2.);
+    assert_eq!(app.pos, 3);
+    app.event(Event::Move(-1));
+    assert_eq!(app.pos, 2);
+    hover(app, 8, ROW / 2.);
+    assert_eq!(app.pos, 8);
     let full = app.native.height();
     render(app, 9, true);
     assert!(offset(&app.native) > 0.);
@@ -523,7 +543,12 @@ fn check_scroll(app: &mut Wisp) {
     }
     assert_eq!(app.native.height(), full);
     assert!(fade_width(&app.native) <= 8.01);
-    println!("Scrolling, reversal, edge fades and section height passed");
+    hover(app, 3, ROW / 2.);
+    assert_eq!(app.pos, 9);
+    assert_eq!(app.visible().0, 6);
+    println!(
+        "Mouse hover, keyboard handoff, scrolling, reversal, edge fades and section height passed"
+    );
 }
 extern "C" fn tick(_: &Obj, _: Sel, _: Id) {
     STATE.with(|slot| {

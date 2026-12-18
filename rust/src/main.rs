@@ -59,8 +59,26 @@ impl Row {
         )
     }
 }
-fn scan() -> Vec<Row> {
-    fn walk(dir: &Path, depth: u8, v: &mut Vec<Row>) {
+#[derive(Default)]
+struct AppDirs(Vec<(PathBuf, Option<std::time::SystemTime>)>);
+
+impl AppDirs {
+    fn modified(path: &Path) -> Option<std::time::SystemTime> {
+        fs::metadata(path).and_then(|m| m.modified()).ok()
+    }
+
+    fn changed(&self) -> bool {
+        self.0
+            .iter()
+            .any(|(path, stamp)| Self::modified(path) != *stamp)
+    }
+}
+
+fn scan(dirs: &mut AppDirs) -> Vec<Row> {
+    dirs.0.clear();
+    fn walk(dir: &Path, depth: u8, v: &mut Vec<Row>, dirs: &mut AppDirs) {
+        // Track missing roots too, including a not-yet-created ~/Applications.
+        dirs.0.push((dir.to_owned(), AppDirs::modified(dir)));
         for e in fs::read_dir(dir).into_iter().flatten().flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             if name.starts_with('.') {
@@ -69,7 +87,7 @@ fn scan() -> Vec<Row> {
             if let Some(app) = name.strip_suffix(".app") {
                 v.push(Row::new(app, "App", &e.path().to_string_lossy()))
             } else if depth > 0 && !name.contains('.') && e.path().is_dir() {
-                walk(&e.path(), depth - 1, v)
+                walk(&e.path(), depth - 1, v, dirs)
             }
         }
     }
@@ -79,9 +97,9 @@ fn scan() -> Vec<Row> {
         "/System/Applications".into(),
         home().join("Applications"),
     ] {
-        walk(&p, 2, &mut v)
+        walk(&p, 2, &mut v, dirs)
     }
-    walk(Path::new("/System/Library/CoreServices"), 0, &mut v);
+    walk(Path::new("/System/Library/CoreServices"), 0, &mut v, dirs);
     v.sort_by(|a, b| a.name.cmp(&b.name));
     v
 }
@@ -93,6 +111,7 @@ enum Event {
     Move(i32),
     Choose(bool),
     Click(usize),
+    Hover(f64, f64),
     Files(u64, Vec<String>),
     Rates(Rates),
     Gather,
@@ -102,6 +121,7 @@ struct Wisp {
     active: Vec<String>,
     native: mac::Native,
     apps: Vec<Row>,
+    app_dirs: AppDirs,
     files: Vec<Row>,
     rows: Vec<Row>,
     pos: usize,
@@ -501,6 +521,9 @@ impl Wisp {
                 if !self.native.visible() {
                     return;
                 }
+                if self.app_dirs.changed() {
+                    self.apps = scan(&mut self.app_dirs);
+                }
                 mac::running(|path, name| {
                     if !self.apps.iter().any(|r| r.path == path) {
                         self.apps.push(Row::new(&name, "App", &path));
@@ -534,6 +557,18 @@ impl Wisp {
             Event::Move(d) => {
                 self.pos = (self.pos as i32 + d).rem_euclid(self.rows.len().max(1) as i32) as usize
             }
+            Event::Hover(x, y) => {
+                if self.files_pending || !self.native.visible() {
+                    return;
+                }
+                let Some(i) = self.native.hovered_row(x, y) else {
+                    return;
+                };
+                if i == self.pos || i >= self.rows.len() {
+                    return;
+                }
+                self.pos = i;
+            }
             Event::Click(i) => {
                 if self.files_pending || i >= self.rows.len() {
                     return;
@@ -557,11 +592,13 @@ impl Wisp {
         let profile = std::env::args().any(|a| a == "--profile");
         let test = profile || std::env::args().any(|s| s == "--ui-test");
         let native = mac::Native::new(tx.clone(), smoke || test);
+        let mut app_dirs = AppDirs::default();
         let mut app = Self {
             active: vec![mac::front()],
             native,
             tx: tx.clone(),
-            apps: scan(),
+            apps: scan(&mut app_dirs),
+            app_dirs,
             files: vec![],
             rows: vec![],
             pos: 0,
@@ -592,6 +629,17 @@ impl Wisp {
         });
         if smoke {
             {
+                if let Ok(name) = std::env::var("WISP_CHECK_APP") {
+                    let query = name.to_lowercase();
+                    app.search(query.clone());
+                    app.files
+                        .push(Row::new(&format!("{name}.iconset"), "File", "/tmp/example"));
+                    app.search(query);
+                    assert_eq!(app.rows[0].kind, "App");
+                    assert_eq!(app.rows[0].name, name);
+                    assert_eq!(app.rows[1].kind, "File");
+                    println!("First result: {}", app.rows[0].path);
+                }
                 app.p.disabled.push("files".into());
                 app.search(String::new());
                 assert!(app.rows.iter().all(|row| row.kind == "App"));
@@ -600,7 +648,7 @@ impl Wisp {
                 app.native.paint(&app);
                 app.native.check_frame(&app, 0);
                 if std::env::var_os("WISP_CHECK_GLASS").is_some() {
-                    app = mac::appkit::look::check_live(app);
+                    app = mac::appkit::look::check_live(app, &rx);
                 }
                 app.rates.insert("eur".into(), 1.);
                 app.rates.insert("usd".into(), 1.0704);
@@ -717,4 +765,22 @@ fn main() {
     }
     let smoke = std::env::args().any(|a| a == "--smoke");
     mac::appkit::run(smoke);
+}
+
+#[test]
+fn detects_app_directory_changes() {
+    let path = std::env::temp_dir().join(format!("wisp-apps-{}", std::process::id()));
+    let mut dirs = AppDirs(vec![(path.clone(), None)]);
+    assert!(!dirs.changed());
+    fs::create_dir(&path).unwrap();
+    assert!(dirs.changed());
+    dirs.0[0].1 = AppDirs::modified(&path);
+    assert!(!dirs.changed());
+    let app = path.join("Example.app");
+    fs::create_dir(&app).unwrap();
+    assert!(dirs.changed());
+    dirs.0[0].1 = AppDirs::modified(&path);
+    fs::remove_dir(app).unwrap();
+    assert!(dirs.changed());
+    fs::remove_dir(path).unwrap();
 }

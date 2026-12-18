@@ -15,7 +15,6 @@ for size in 16 32 128 256 512; do
     done
 done
 iconutil -c icns "$setdir" -o "$resources/Wisp.icns"
-cp "icons/menu.png" "$resources/WispTemplate.png"
 cp rust/target-appkit/release/wisp "$app/Contents/MacOS/Wisp.new"
 mv -f "$app/Contents/MacOS/Wisp.new" "$app/Contents/MacOS/Wisp"
 cat > "$app/Contents/Info.plist" <<PLIST

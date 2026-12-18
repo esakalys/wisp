@@ -13,7 +13,7 @@ cd wisp
 open build/Wisp.app
 ```
 
-If Spotlight already uses ⌘ Space, click **W** in the menu bar, choose **Edit configuration**, and change `shortcut` to `ctrl+option+space`. Save, then choose **Reload configuration**.
+If Spotlight already uses ⌘ Space, edit `~/Library/Application Support/Wisp AppKit/settings.json` and change `shortcut` to `ctrl+option+space`. Save and restart Wisp. Press ⌘ , while Wisp is open to access settings and Quit.
 
 ## Usage
 
