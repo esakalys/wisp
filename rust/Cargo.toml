@@ -19,6 +19,6 @@ notify = "8.2.1"
 memchr = "2"
 
 [features]
-default = []
+default = ["gpui-ui"]
 gpui-ui = ["dep:gpui", "dep:gpui_platform", "dep:raw-window-handle"]
 visual-test = ["gpui-ui","gpui_platform/test-support"]
